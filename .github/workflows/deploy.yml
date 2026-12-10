@@ -1,0 +1,95 @@
+name: deploy
+
+on:
+  workflow_run:
+    workflows: [pr-check]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Deploys ONLY the demo Worker (`auth-mini-worker-demo` -> `auth-demo.ntnl.io`,
+# D1 `auth-mini-demo`). Production (`auth.ntnl.io`) is intentionally never touched here.
+concurrency:
+  group: deploy-demo-main
+  cancel-in-progress: false
+
+jobs:
+  deploy-demo:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a Cloudflare credential
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          [ -n "$TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error title=部署未配置::仓库缺少:$missing。demo 不会上线。"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Download prebuilt demo output from pr-check
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: auth-mini-worker-demo-build-${{ github.event.workflow_run.head_sha }}
+          path: .cloudflare/output/v1
+      - name: Build demo Worker when dispatched manually
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm web:build
+          pnpm exec cf build --mode demo
+      - name: Apply D1 migrations (auth-mini-demo)
+        run: pnpm exec cf d1 migrations apply 17905ac0-3d1a-420d-a501-228a071f1e59 --dir migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy prebuilt demo Worker
+        run: pnpm exec cf deploy --prebuilt
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Smoke test auth-demo.ntnl.io
+        run: |
+          set -euo pipefail
+          base=https://auth-demo.ntnl.io
+          time_resp=$(curl -sS --max-time 20 "$base/time")
+          case "$time_resp" in
+            *'"iso":'*) echo "时间接口正常：$time_resp" ;;
+            *) echo "::error::/time 返回异常：$time_resp"; exit 1 ;;
+          esac
+          jwks_resp=$(curl -sS --max-time 20 "$base/jwks")
+          case "$jwks_resp" in
+            *'"keys":'*) echo "JWKS 接口正常" ;;
+            *) echo "::error::/jwks 返回异常：$jwks_resp"; exit 1 ;;
+          esac
+          web_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$base/web/")
+          test "$web_code" = 200 || { echo "::error::/web/ 返回 $web_code"; exit 1; }
+          not_found_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$base/__probe_not_found__")
+          test "$not_found_code" = 404 || { echo "::error::未知 API 路径应返回 404，实际 $not_found_code"; exit 1; }
+          echo "auth-demo.ntnl.io 冒烟全部通过"

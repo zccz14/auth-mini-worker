@@ -1,9 +1,12 @@
 name: pr-check
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+
+permissions:
+  contents: read
 
 concurrency:
   group: pr-check-${{ github.ref }}
@@ -13,21 +16,37 @@ jobs:
   pr-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 11.22.0
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
-
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm web:typecheck
       - run: pnpm web:test
       - run: pnpm web:build
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm check:bundle
+      - name: Verify default Worker build and local D1 migrations
+        run: |
+          pnpm exec cf build
+          pnpm exec cf deploy --prebuilt --dry-run
+          pnpm db:migrate:local
+      - name: Build demo Worker and verify local D1 migrations
+        run: |
+          pnpm exec cf build --mode demo
+          pnpm exec cf deploy --prebuilt --dry-run
+          pnpm db:migrate:demo:local
+      - uses: actions/upload-artifact@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: auth-mini-worker-demo-build-${{ github.sha }}
+          path: .cloudflare/output/v1
+          retention-days: 7

@@ -3,26 +3,35 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "pnpm@11.22.0",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "cf dev",
+    "build": "pnpm web:build && cf build",
+    "build:demo": "pnpm web:build && cf build --mode demo",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check:bundle": "wrangler deploy --dry-run --outdir dist",
-    "db:migrate:local": "wrangler d1 migrations apply auth-mini --local",
-    "db:migrate:remote": "wrangler d1 migrations apply auth-mini --remote",
+    "check:bundle": "cf build && cf deploy --prebuilt --dry-run && cf build --mode demo && cf deploy --prebuilt --dry-run",
+    "db:migrate:local": "cf d1 migrations apply 86c6dcd6-4c00-413e-b695-aec3b4cb9b98 --local --dir migrations",
+    "db:migrate:remote": "cf d1 migrations apply 86c6dcd6-4c00-413e-b695-aec3b4cb9b98 --dir migrations",
+    "db:migrate:demo:local": "cf d1 migrations apply 17905ac0-3d1a-420d-a501-228a071f1e59 --local --dir migrations",
+    "db:migrate:demo:remote": "cf d1 migrations apply 17905ac0-3d1a-420d-a501-228a071f1e59 --dir migrations",
+    "deploy:demo": "pnpm web:build && cf build --mode demo && cf deploy --prebuilt",
+    "web:install": "pnpm --dir web install",
     "web:dev": "pnpm --dir web dev",
     "web:build": "pnpm --dir web build",
     "web:test": "pnpm --dir web test",
     "web:typecheck": "pnpm --dir web typecheck"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.1",
     "@cloudflare/workers-types": "5.20261026.1",
+    "cf": "^1.0.0",
     "typescript": "5.9.3",
+    "vite": "^8.0.0",
     "vitest": "5.0.5",
-    "wrangler": "4.152.0",
     "yaml": "2.8.3"
   },
   "dependencies": {

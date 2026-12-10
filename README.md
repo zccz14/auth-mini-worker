@@ -24,7 +24,7 @@ Phase 2 — storage and mail transport. Implemented:
 
 - `GET /jwks`, Ed25519 sign/verify, access-token claims, strict request decoding, CORS.
 - D1 `auth-mini` created (APAC, `86c6dcd6-4c00-413e-b695-aec3b4cb9b98`) with the legacy schema
-  applied; `wrangler.jsonc` points at it.
+  applied; `cloudflare.config.ts` points at it.
 - SMTP submission over `cloudflare:sockets` (587 STARTTLS / 465 implicit TLS) with the legacy
   weighted `smtp_configs` selection, plus audience resolution ported from the legacy server.
 
@@ -58,21 +58,24 @@ an open mail-sending endpoint. A Durable Object token bucket has to land before 
 
 ```bash
 pnpm install
+pnpm web:install
 pnpm typecheck
 pnpm test
-pnpm dev                      # wrangler dev, local D1
+pnpm dev                      # cf dev, local D1
 pnpm db:migrate:local         # apply migrations/ to the local D1
 ```
 
 ## Demo deployment
 
 `auth-demo.ntnl.io` runs the same build against its own D1 (`auth-mini-demo`), so poking at it
-never touches the database production will inherit.
+never touches the database production will inherit. Merging into `main` automatically builds,
+migrates `auth-mini-demo`, and deploys `auth-mini-worker-demo` via GitHub Actions.
 
 ```bash
 pnpm web:build
-pnpm exec wrangler d1 migrations apply auth-mini-demo --remote --env demo
-pnpm exec wrangler deploy --env demo
+pnpm db:migrate:demo:remote
+pnpm exec cf build --mode demo
+pnpm exec cf deploy --prebuilt
 ```
 
 Its `rp_id` is `auth-demo.ntnl.io`, so passkeys registered for `auth.ntnl.io` cannot authenticate
